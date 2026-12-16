@@ -38,6 +38,8 @@ impl App {
             match self.mpd.status() {
                 Ok(s) => {
                     if s.playing {
+                        // started from anywhere (knob, bot): watchdog is on again
+                        self.user_stopped = false;
                         self.retry_wait = Duration::from_secs(1);
                         self.retry_at = None;
                     }
