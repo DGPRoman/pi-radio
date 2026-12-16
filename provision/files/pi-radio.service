@@ -1,0 +1,15 @@
+[Unit]
+Description=pi-radio controller (display + encoders)
+After=mpd.service
+Wants=mpd.service
+[Service]
+ExecStart=/usr/local/bin/pi-radio
+User=radio
+Group=radio
+SupplementaryGroups=gpio spi input audio
+Restart=always
+RestartSec=1
+Nice=-5
+Environment=RUST_LOG=info
+[Install]
+WantedBy=multi-user.target

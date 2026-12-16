@@ -1,0 +1,20 @@
+[package]
+name = "pi-radio"
+version = "0.1.0"
+edition = "2021"
+description = "Internet radio controller for Raspberry Pi Zero 2 W: ST7735S display, two rotary encoders, mpd"
+license = "MIT"
+
+[dependencies]
+embedded-graphics = "0.8"
+u8g2-fonts = { version = "0.5", features = ["embedded_graphics_textstyle"] }
+mipidsi = "0.9"
+rppal = { version = "0.22", features = ["hal"] }
+evdev = "0.12"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
