@@ -12,7 +12,7 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
 
 echo "== trim services"
 touch /etc/cloud/cloud-init.disabled
-for u in ModemManager bluetooth hciuart avahi-daemon triggerhappy \
+for u in ModemManager bluetooth hciuart triggerhappy \
          dphys-swapfile apt-daily.timer apt-daily-upgrade.timer man-db.timer \
          e2scrub_reap NetworkManager-wait-online rpi-eeprom-update; do
     systemctl disable --now "$u" 2>/dev/null || true
@@ -33,9 +33,11 @@ install -m644 mpd.conf /etc/mpd.conf
 install -D -m644 mpd-override.conf /etc/systemd/system/mpd.service.d/pi-radio.conf
 install -d -o mpd -g audio /var/lib/mpd/music /var/lib/mpd/playlists
 install -m644 -o mpd -g audio stations.m3u /var/lib/mpd/playlists/stations.m3u
-# mpd.socket would grab the sockets itself; we want mpd up at boot instead.
-systemctl disable --now mpd.socket 2>/dev/null || true
+# Debian enables mpd.socket along with mpd.service ("Also="), and socket
+# activation would start mpd only on first connect. Mask it: mpd starts at boot.
 systemctl enable mpd.service
+systemctl disable --now mpd.socket 2>/dev/null || true
+systemctl mask mpd.socket
 systemctl daemon-reload
 systemctl restart mpd.service
 

@@ -13,7 +13,8 @@ use rppal::hal::Delay;
 use rppal::spi::{Bus, Mode, SimpleHalSpiDevice, SlaveSelect, Spi};
 use std::error::Error;
 
-type Display = mipidsi::Display<SpiInterface<'static, SimpleHalSpiDevice, OutputPin>, ST7735s, OutputPin>;
+type Display =
+    mipidsi::Display<SpiInterface<'static, SimpleHalSpiDevice, OutputPin>, ST7735s, OutputPin>;
 
 pub struct Lcd {
     display: Display,
@@ -21,10 +22,15 @@ pub struct Lcd {
 }
 
 fn env_i(name: &str, def: i32) -> i32 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(def)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(def)
 }
 fn env_b(name: &str, def: bool) -> bool {
-    std::env::var(name).map(|v| v == "1" || v == "true").unwrap_or(def)
+    std::env::var(name)
+        .map(|v| v == "1" || v == "true")
+        .unwrap_or(def)
 }
 
 impl Lcd {
@@ -47,14 +53,28 @@ impl Lcd {
         let display = Builder::new(ST7735s, di)
             .reset_pin(rst)
             .display_size(128, 160)
-            .display_offset(env_i("LCD_OFFSET_X", 0) as u16, env_i("LCD_OFFSET_Y", 0) as u16)
+            .display_offset(
+                env_i("LCD_OFFSET_X", 0) as u16,
+                env_i("LCD_OFFSET_Y", 0) as u16,
+            )
             .orientation(Orientation::new().rotate(rot))
-            .color_order(if env_b("LCD_BGR", false) { ColorOrder::Bgr } else { ColorOrder::Rgb })
-            .invert_colors(if env_b("LCD_INVERT", false) { ColorInversion::Inverted } else { ColorInversion::Normal })
+            .color_order(if env_b("LCD_BGR", false) {
+                ColorOrder::Bgr
+            } else {
+                ColorOrder::Rgb
+            })
+            .invert_colors(if env_b("LCD_INVERT", false) {
+                ColorInversion::Inverted
+            } else {
+                ColorInversion::Normal
+            })
             .init(&mut Delay::new())
             .map_err(|e| format!("lcd init: {e:?}"))?;
         backlight.set_high();
-        Ok(Lcd { display, _backlight: backlight })
+        Ok(Lcd {
+            display,
+            _backlight: backlight,
+        })
     }
 
     pub fn flush(&mut self, fb: &Fb) -> Result<(), Box<dyn Error>> {

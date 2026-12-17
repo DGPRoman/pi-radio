@@ -1,67 +1,63 @@
 # pi-radio
 
-Internet radio on a Raspberry Pi Zero 2 W: mpd plays the streams, this
-controller drives a 1.8" ST7735S display and two rotary encoders.
+Internet radio on a Raspberry Pi Zero 2 W. [mpd](https://www.musicpd.org/)
+plays the streams; this Rust controller drives a 1.8" ST7735S display and two
+rotary encoders. A Telegram bot lives in a separate repo,
+[pi-radio-bot](https://github.com/DGPRoman/pi-radio-bot).
 
-| Part | Pins (BCM) |
-|---|---|
-| MAX98357A I2S amp | BCLK 18, LRCLK 19, DIN 21 |
-| ST7735S 128x160 (SPI0) | SCK 11, MOSI 10, CS 8, DC 24, RST 25, LED 13 |
-| Left encoder: volume, press = play/stop | A 17, B 27, SW 22 |
-| Right encoder: stations, press = choose | A 5, B 6, SW 26 |
+- Left knob: volume. Press: play/stop.
+- Right knob: browse stations. The highlighted one starts after 2.5 s, or on press.
+- Resumes the last station at boot; restarts a dropped stream with backoff
+  (1 s up to 30 s) unless you pressed stop.
 
-Power the HW-040 encoders from 3.3 V: their pull-ups go to VCC.
+## Hardware
 
-## Pi setup
+Raspberry Pi Zero 2 W, MAX98357A I2S amplifier (no analog audio path, so no
+ground-loop hum), 1.8" 128x160 ST7735S SPI display, two HW-040 encoders, one
+5 V 3 A supply. Pinout and wiring: [docs/SETUP.md](docs/SETUP.md#7-wiring).
 
-Raspberry Pi OS Lite 64-bit (Trixie). `/boot/firmware/config.txt`:
+## Setup
 
-```
-dtparam=spi=on
-dtparam=audio=off
-dtoverlay=disable-bt
-dtoverlay=max98357a
-# left encoder -> REL_X, button KEY_PLAYPAUSE
-dtoverlay=rotary-encoder,pin_a=17,pin_b=27,relative_axis=1,linux_axis=0,steps-per-period=2
-dtoverlay=gpio-key,gpio=22,active_low=1,gpio_pull=2,keycode=164,label="PLAYPAUSE"
-# right encoder -> REL_Y, button KEY_ENTER
-dtoverlay=rotary-encoder,pin_a=5,pin_b=6,relative_axis=1,linux_axis=1,steps-per-period=2
-dtoverlay=gpio-key,gpio=26,active_low=1,gpio_pull=2,keycode=28,label="ENTER"
+[docs/SETUP.md](docs/SETUP.md): SD card, first boot, provisioning, deploy.
+In short:
+
+```bash
+scripts/provision.sh pi@pi-radio.local   # mpd, ALSA dmix, trimmed services
+scripts/deploy.sh pi@pi-radio.local      # cross-build in Docker, install, restart
 ```
 
-Then, from this repo on the desktop:
+## Architecture
 
 ```
-scripts/provision.sh pi-radio.local   # mpd, ALSA dmix, services, radio user
-scripts/deploy.sh pi-radio.local      # cross-build in Docker, install, restart
+encoders ─▶ kernel rotary-encoder / gpio-key ─▶ evdev ─┐
+                                                       ├─▶ App (state machine) ─▶ View ─▶ ST7735S
+mpd idle (player, mixer, playlist) ────────────────────┘         │
+                                                                 ▼
+                                             mpd over /run/mpd/socket ─▶ ALSA dmix ─▶ MAX98357A
 ```
 
-`provision/setup.sh` installs mpd (local socket only), an ALSA `default`
-that goes through dmix at 48 kHz, logs in RAM, Wi-Fi power save off, and
-disables services the radio does not need. Stations live in
-`provision/files/stations.m3u` (`#EXTINF` name, then URL).
+- `src/app.rs`: the logic (volume, browsing, watchdog). Talks to a `Player`
+  trait and takes time as an argument, so it is unit-tested without mpd.
+- `src/mpd.rs`: minimal mpd protocol client; implements `Player`, reconnects.
+- `src/input.rs`: one thread per input device; the kernel decodes the encoders.
+- `src/ui.rs`, `src/lcd.rs`: draw into a framebuffer, flush it over SPI in one go.
+- `provision/`: everything installed on the Pi, as plain files plus `setup.sh`.
 
-## Build
+mpd is the only process that touches audio, behind ALSA dmix, so the bot or a
+future notification sound can play alongside it. mpd listens only locally.
 
-`scripts/cargo.sh` runs cargo in a Docker image with the aarch64 toolchain,
-so nothing needs installing on the host:
+## Development
 
-```
+No Rust toolchain needed on the host: `scripts/cargo.sh` runs cargo in a
+Docker image (`docker/Dockerfile.cross`) with the aarch64 cross-linker.
+
+```bash
 scripts/cargo.sh test
+scripts/cargo.sh clippy --all-targets -- -D warnings
 scripts/cargo.sh build --release --target aarch64-unknown-linux-gnu
-scripts/cargo.sh run -- --render-demo target/demo   # screens as PPM, no hardware
+scripts/cargo.sh run -- --render-demo target/demo   # screens as PPM images
 ```
 
-## Display tuning
+## License
 
-Red "1.8 TFT SPI V1.1" boards differ. If colors, offset or rotation are
-off, set these in a drop-in for `pi-radio.service`:
-`LCD_BGR=1`, `LCD_INVERT=1`, `LCD_OFFSET_X=2`, `LCD_OFFSET_Y=1`,
-`LCD_ROTATION=270`, `LCD_SPI_HZ=16000000`.
-
-## Behaviour
-
-- Left knob: volume (2 % a detent). Press: play/stop.
-- Right knob: browse stations; the choice starts after 2.5 s or on press.
-- mpd restores the last station at boot. If a stream drops, the controller
-  restarts it with backoff (1 s up to 30 s) unless you pressed stop.
+MIT

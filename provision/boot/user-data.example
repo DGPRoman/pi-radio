@@ -1,0 +1,21 @@
+#cloud-config
+# Copy to the SD card's boot partition as `user-data` (docs/SETUP.md, step 2).
+# Set your user name and your public key (cat ~/.ssh/id_ed25519.pub).
+# The account has no password: SSH key login only, passwordless sudo.
+hostname: pi-radio
+manage_etc_hosts: true
+timezone: Europe/Kyiv
+keyboard:
+  model: pc105
+  layout: us
+users:
+- name: pi
+  groups: users,adm,dialout,audio,netdev,video,plugdev,input,gpio,spi,i2c,render,sudo
+  shell: /bin/bash
+  lock_passwd: true
+  sudo: ALL=(ALL) NOPASSWD:ALL
+  ssh_authorized_keys:
+  - ssh-ed25519 AAAA... you@desktop
+ssh_pwauth: false
+runcmd:
+- [systemctl, enable, --now, ssh]

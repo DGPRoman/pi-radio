@@ -1,0 +1,13 @@
+# Copy to the SD card's boot partition as `network-config`.
+# The Zero 2 W only sees 2.4 GHz networks. Set regulatory-domain to your country.
+network:
+  version: 2
+  wifis:
+    renderer: NetworkManager
+    wlan0:
+      dhcp4: true
+      optional: true
+      regulatory-domain: UA
+      access-points:
+        "YOUR_SSID":
+          password: "YOUR_WIFI_PASSWORD"

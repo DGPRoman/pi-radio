@@ -1,41 +1,69 @@
-//! Minimal blocking client for the mpd text protocol.
+//! Minimal blocking client for the mpd text protocol
+//! (<https://mpd.readthedocs.io/en/latest/protocol.html>).
+use crate::player::{Player, Status};
+use log::{debug, warn};
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 const SOCKET: &str = "/run/mpd/socket";
 const TCP: &str = "127.0.0.1:6600";
+/// Stored playlist the queue is loaded from; its `#EXTINF` titles are the
+/// station names.
+const STATIONS: &str = "stations";
 
 trait Stream: io::Read + io::Write + Send {}
 impl<T: io::Read + io::Write + Send> Stream for T {}
 
-pub struct Mpd {
+pub type Pairs = Vec<(String, String)>;
+
+/// One protocol connection.
+pub struct Connection {
     rd: BufReader<Box<dyn Stream>>,
 }
 
-pub type Pairs = Vec<(String, String)>;
-
-impl Mpd {
-    pub fn connect() -> io::Result<Self> {
+impl Connection {
+    pub fn open() -> io::Result<Self> {
         let s: Box<dyn Stream> = match UnixStream::connect(SOCKET) {
             Ok(s) => Box::new(s),
-            Err(_) => {
+            Err(e) => {
+                debug!("{SOCKET}: {e}, trying {TCP}");
                 let t = TcpStream::connect(TCP)?;
                 t.set_nodelay(true)?;
                 Box::new(t)
             }
         };
-        let mut m = Mpd { rd: BufReader::new(s) };
-        let mut greet = String::new();
-        m.rd.read_line(&mut greet)?;
-        if !greet.starts_with("OK MPD") {
-            return Err(io::Error::new(io::ErrorKind::Other, format!("bad greeting: {greet}")));
+        let mut c = Connection {
+            rd: BufReader::new(s),
+        };
+        let mut greeting = String::new();
+        c.rd.read_line(&mut greeting)?;
+        if !greeting.starts_with("OK MPD") {
+            return Err(io::Error::other(format!(
+                "unexpected greeting: {greeting:?}"
+            )));
         }
-        Ok(m)
+        Ok(c)
     }
 
-    /// Send one command, return its key/value lines. `ACK` becomes an error.
+    /// Open, retrying with backoff until mpd is up.
+    pub fn open_retry() -> Self {
+        let mut wait = Duration::from_millis(200);
+        loop {
+            match Self::open() {
+                Ok(c) => return c,
+                Err(e) => {
+                    warn!("mpd: {e}; retry in {wait:?}");
+                    std::thread::sleep(wait);
+                    wait = (wait * 2).min(Duration::from_secs(5));
+                }
+            }
+        }
+    }
+
+    /// Send one command and collect its `key: value` lines.
+    /// An `ACK` reply becomes an error of kind `Other`.
     pub fn cmd(&mut self, line: &str) -> io::Result<Pairs> {
         let w = self.rd.get_mut();
         w.write_all(line.as_bytes())?;
@@ -45,14 +73,17 @@ impl Mpd {
         loop {
             let mut l = String::new();
             if self.rd.read_line(&mut l)? == 0 {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "mpd closed"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "mpd closed the connection",
+                ));
             }
             let l = l.trim_end_matches('\n');
             if l == "OK" {
                 return Ok(out);
             }
             if l.starts_with("ACK") {
-                return Err(io::Error::new(io::ErrorKind::Other, l.to_string()));
+                return Err(io::Error::other(l.to_string()));
             }
             if let Some((k, v)) = l.split_once(": ") {
                 out.push((k.to_string(), v.to_string()));
@@ -60,7 +91,7 @@ impl Mpd {
         }
     }
 
-    /// Block until one of the subsystems changes (mpd `idle`).
+    /// Block until one of `subsystems` changes.
     pub fn idle(&mut self, subsystems: &str) -> io::Result<Pairs> {
         self.cmd(&format!("idle {subsystems}"))
     }
@@ -70,62 +101,134 @@ pub fn get<'a>(p: &'a Pairs, key: &str) -> Option<&'a str> {
     p.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
 }
 
-/// Connect, retrying until mpd is up.
-pub fn connect_retry() -> Mpd {
-    let mut wait = Duration::from_millis(200);
-    loop {
-        match Mpd::connect() {
-            Ok(m) => return m,
-            Err(e) => {
-                eprintln!("mpd: {e}, retry in {wait:?}");
-                std::thread::sleep(wait);
-                wait = (wait * 2).min(Duration::from_secs(5));
-            }
-        }
+pub fn parse_status(status: &Pairs, current: &Pairs) -> Status {
+    Status {
+        playing: get(status, "state") == Some("play"),
+        volume: get(status, "volume")
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|v| *v >= 0)
+            .map(|v| v.min(100) as u8),
+        pos: get(status, "song").and_then(|v| v.parse().ok()),
+        title: get(current, "Title").unwrap_or_default().to_string(),
+        name: get(current, "Name").unwrap_or_default().to_string(),
+        error: get(status, "error").map(str::to_string),
     }
 }
 
-/// Status snapshot the UI needs.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Status {
-    pub playing: bool,
-    pub volume: i32,
-    pub pos: Option<usize>,
-    pub title: String,
-    pub name: String,
-    pub error: Option<String>,
+/// Names from a `listplaylistinfo` reply: the `#EXTINF` title, else the URL.
+pub fn parse_stations(p: &Pairs) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut cur: Option<String> = None;
+    for (k, v) in p {
+        match k.as_str() {
+            "file" => {
+                names.extend(cur.take());
+                cur = Some(v.clone());
+            }
+            "Title" => cur = Some(v.clone()),
+            _ => {}
+        }
+    }
+    names.extend(cur);
+    names
 }
 
-impl Mpd {
-    pub fn status(&mut self) -> io::Result<Status> {
-        let st = self.cmd("status")?;
-        let cur = self.cmd("currentsong")?;
-        Ok(Status {
-            playing: get(&st, "state") == Some("play"),
-            volume: get(&st, "volume").and_then(|v| v.parse().ok()).unwrap_or(-1),
-            pos: get(&st, "song").and_then(|v| v.parse().ok()),
-            title: get(&cur, "Title").unwrap_or("").to_string(),
-            name: get(&cur, "Name").unwrap_or("").to_string(),
-            error: get(&st, "error").map(str::to_string),
+/// [`Player`] over mpd that reconnects when the connection drops.
+pub struct MpdPlayer {
+    conn: Connection,
+}
+
+impl MpdPlayer {
+    pub fn connect() -> Self {
+        MpdPlayer {
+            conn: Connection::open_retry(),
+        }
+    }
+
+    /// Run `f`; on an I/O error (not a protocol ACK) reconnect and retry once.
+    fn with_retry<T>(&mut self, f: impl Fn(&mut Connection) -> io::Result<T>) -> io::Result<T> {
+        match f(&mut self.conn) {
+            Err(e) if e.kind() != io::ErrorKind::Other => {
+                warn!("mpd: {e}; reconnecting");
+                self.conn = Connection::open_retry();
+                f(&mut self.conn)
+            }
+            r => r,
+        }
+    }
+
+    fn run(&mut self, cmd: &str) -> io::Result<()> {
+        self.with_retry(|c| c.cmd(cmd)).map(drop)
+    }
+}
+
+impl Player for MpdPlayer {
+    fn status(&mut self) -> io::Result<Status> {
+        self.with_retry(|c| Ok(parse_status(&c.cmd("status")?, &c.cmd("currentsong")?)))
+    }
+
+    fn stations(&mut self) -> io::Result<Vec<String>> {
+        self.with_retry(|c| {
+            c.cmd(&format!("listplaylistinfo {STATIONS}"))
+                .map(|p| parse_stations(&p))
         })
     }
 
-    /// Station names from the queue's source playlist (`#EXTINF` titles).
-    pub fn stations(&mut self) -> io::Result<Vec<String>> {
-        let p = self.cmd("listplaylistinfo stations")?;
-        let mut names = Vec::new();
-        let mut cur: Option<String> = None;
-        for (k, v) in p {
-            match k.as_str() {
-                "file" => {
-                    if let Some(n) = cur.take() { names.push(n); }
-                    cur = Some(v);
-                }
-                "Title" => cur = Some(v),
-                _ => {}
-            }
+    fn play(&mut self, pos: Option<usize>) -> io::Result<()> {
+        match pos {
+            Some(p) => self.run(&format!("play {p}")),
+            None => self.run("play"),
         }
-        if let Some(n) = cur { names.push(n); }
-        Ok(names)
+    }
+
+    fn stop(&mut self) -> io::Result<()> {
+        // stop, not pause: resuming a paused stream plays stale buffered audio
+        self.run("stop")
+    }
+
+    fn set_volume(&mut self, volume: u8) -> io::Result<()> {
+        self.run(&format!("setvol {}", volume.min(100)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs(v: &[(&str, &str)]) -> Pairs {
+        v.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn status_from_reply() {
+        let st = pairs(&[("volume", "40"), ("state", "play"), ("song", "2")]);
+        let cur = pairs(&[("file", "http://x"), ("Title", "A - B"), ("Name", "Radio")]);
+        let s = parse_status(&st, &cur);
+        assert!(s.playing);
+        assert_eq!(s.volume, Some(40));
+        assert_eq!(s.pos, Some(2));
+        assert_eq!(s.title, "A - B");
+        assert_eq!(s.name, "Radio");
+    }
+
+    #[test]
+    fn no_mixer_means_no_volume() {
+        let s = parse_status(&pairs(&[("volume", "-1"), ("state", "stop")]), &vec![]);
+        assert_eq!(s.volume, None);
+        assert!(!s.playing);
+    }
+
+    #[test]
+    fn station_names_fall_back_to_url() {
+        let p = pairs(&[
+            ("file", "http://a"),
+            ("Title", "A"),
+            ("file", "http://b"),
+            ("file", "http://c"),
+            ("Title", "C"),
+        ]);
+        assert_eq!(parse_stations(&p), vec!["A", "http://b", "C"]);
     }
 }
