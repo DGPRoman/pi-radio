@@ -102,6 +102,7 @@ fn main() {
     });
     let weather_tx = spawn_weather(tx.clone(), settings.lock().unwrap().location.clone());
 
+    restore_queue();
     let mut app = App::new(mpd::MpdPlayer::connect());
     let mut portal = Portal {
         server: None,
@@ -158,6 +159,31 @@ fn main() {
         act(&mut app, &mut portal, action);
         ui::draw(&mut fb, &app.view(&clock::now()), &theme);
         show(&fb);
+    }
+}
+
+/// mpd keeps the queue in its state file. A power cut while mpd writes that
+/// file leaves it empty: then load the stations again, as setup.sh does.
+fn restore_queue() {
+    let mut c = mpd::Connection::open_retry();
+    let empty = c
+        .cmd("status")
+        .map(|s| mpd::get(&s, "playlistlength") == Some("0"))
+        .unwrap_or(false);
+    if !empty {
+        return;
+    }
+    warn!("mpd queue is empty (lost state?): loading the stations");
+    for cmd in [
+        "load stations",
+        "repeat 1",
+        "single 1",
+        "setvol 40",
+        "play 0",
+    ] {
+        if let Err(e) = c.cmd(cmd) {
+            warn!("mpd {cmd}: {e}");
+        }
     }
 }
 
