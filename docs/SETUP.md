@@ -140,14 +140,16 @@ If one detent gives two steps (or none), change `steps-per-period` (1, 2 or 4).
 
 ## 9. Display tuning
 
-If colours are swapped, inverted, shifted or rotated, create
-`/etc/default/pi-radio`:
+A strip of noise along one edge means the panel offset is wrong. The default
+`LCD_OFFSET_X=4` fits the tested board; try 0, 2 or 4 (`LCD_OFFSET_Y`: 0..2
+for the other axis). If colours are swapped, inverted, shifted or rotated,
+create `/etc/default/pi-radio`:
 
 ```
 LCD_BGR=1
 LCD_INVERT=0
-LCD_OFFSET_X=2
-LCD_OFFSET_Y=1
+LCD_OFFSET_X=4
+LCD_OFFSET_Y=0
 LCD_ROTATION=90
 ```
 

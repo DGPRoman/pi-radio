@@ -54,8 +54,11 @@ impl Lcd {
         let display = Builder::new(ST7735s, di)
             .reset_pin(rst)
             .display_size(128, 160)
+            // The controller has 132x162 pixels of RAM for a 128x160 panel.
+            // With 0 here the rotated picture sits 4 px off and the unused
+            // RAM shows as a noisy strip at the top; 4 fits the boards tested.
             .display_offset(
-                env_i("LCD_OFFSET_X", 0) as u16,
+                env_i("LCD_OFFSET_X", 4) as u16,
                 env_i("LCD_OFFSET_Y", 0) as u16,
             )
             .orientation(Orientation::new().rotate(rot))
