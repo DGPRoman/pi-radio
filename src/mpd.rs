@@ -1,4 +1,5 @@
 //! Minimal blocking client for the mpd text protocol
+//! Shared with pi-radio-bot, which carries a copy: keep the two in sync.
 //! (<https://mpd.readthedocs.io/en/latest/protocol.html>).
 use crate::player::{Player, Status};
 use log::{debug, warn};
@@ -139,10 +140,16 @@ pub struct MpdPlayer {
 }
 
 impl MpdPlayer {
+    /// Connect, waiting until mpd is up.
     pub fn connect() -> Self {
         MpdPlayer {
             conn: Connection::open_retry(),
         }
+    }
+
+    /// Connect once; fail if mpd is not reachable.
+    pub fn try_connect() -> io::Result<Self> {
+        Connection::open().map(|conn| MpdPlayer { conn })
     }
 
     /// Run `f`; on an I/O error (not a protocol ACK) reconnect and retry once.
