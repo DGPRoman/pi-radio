@@ -129,7 +129,8 @@ separate 5 V/GND wire pairs from one terminal block to the Pi and to the amp
 ## 8. Enable the encoders
 
 Once wired, uncomment the four encoder lines at the end of
-`/boot/firmware/config.txt` and reboot. Check:
+`/boot/firmware/config.txt` and reboot. The left button sends `KEY_MENU`
+(139), the right one `KEY_ENTER` (28). Check:
 
 ```bash
 sudo apt install evtest && sudo evtest   # turn a knob: REL_X (left) / REL_Y (right)
@@ -162,7 +163,40 @@ journalctl -b -u mpd -u pi-radio
 systemd-analyze blame        # what slows the boot
 ```
 
+## Settings page (phone)
+
+Hold the left knob for 1.5 s. The screen shows an address (e.g.
+`http://192.168.50.71/`) and a QR code: open it on a phone on the same Wi-Fi.
+Pages: Stations, Wi-Fi, Location (weather on the clock), Colors. "Done", a
+long press, or 10 minutes without requests closes it, and the web server stops.
+
+What makes it work (all installed by `scripts/provision.sh`):
+
+- `pi-radio.service`: `AmbientCapabilities=CAP_NET_BIND_SERVICE` for port 80,
+  `StateDirectory=pi-radio` (`/var/lib/pi-radio/settings.json`),
+  `ReadWritePaths=/var/lib/mpd/playlists`.
+- `/var/lib/mpd/playlists` is `mpd:audio`, mode 2775; user `radio` is in
+  `audio`, so it can rewrite `stations.m3u`.
+- `/etc/polkit-1/rules.d/50-pi-radio.rules` lets user `radio` scan, save and
+  forget Wi-Fi networks and start a hotspot through NetworkManager.
+
+No Wi-Fi: if the radio is on no network when settings open, it starts its own,
+`pi-radio-setup`, with a new 8-digit password shown on the screen. Join it,
+open `http://10.42.0.1/`, pick your network. The radio leaves the setup
+network and joins yours; if that fails, hold the knob again.
+
+Check from a shell (port override for tests: `PI_RADIO_HTTP_PORT` in
+`/etc/default/pi-radio`):
+
+```bash
+nmcli -t -f NAME,TYPE connection show         # saved networks
+journalctl -u pi-radio -f                     # web/wifi/weather log lines
+cat /var/lib/pi-radio/settings.json
+```
+
 ## Edit the stations
 
-Edit `provision/files/stations.m3u` (`#EXTINF:-1,Name`, then the URL),
-then re-run `scripts/provision.sh` and on the Pi: `mpc clear && mpc load stations`.
+Easiest: the settings page above. By hand: edit
+`/var/lib/mpd/playlists/stations.m3u` on the Pi (`#EXTINF:-1,Name`, then the
+URL), then `mpc clear && mpc load stations`. `provision/files/stations.m3u` is
+only the first list: provisioning does not overwrite an existing one.

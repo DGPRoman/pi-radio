@@ -1,5 +1,5 @@
 [Unit]
-Description=pi-radio controller (display, encoders)
+Description=pi-radio controller (display, encoders, settings page)
 Documentation=https://github.com/DGPRoman/pi-radio
 After=mpd.service
 Wants=mpd.service
@@ -15,9 +15,15 @@ Restart=always
 RestartSec=1
 Nice=-5
 
-# Needs only /dev (spidev, gpiomem, input) and the mpd socket.
+# Needs /dev (spidev, gpiomem, input), the mpd socket, its own state
+# (/var/lib/pi-radio: colors, weather place), the station list, port 80 for the
+# settings page while it is open, and NetworkManager over D-Bus (allowed by
+# /etc/polkit-1/rules.d/50-pi-radio.rules).
+StateDirectory=pi-radio
+ReadWritePaths=/var/lib/mpd/playlists
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
-CapabilityBoundingSet=
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

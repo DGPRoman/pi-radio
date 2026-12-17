@@ -1,20 +1,21 @@
 //! Encoders and their buttons via the kernel's rotary-encoder and gpio-key
-//! drivers (see config.txt in the README). Left encoder reports REL_X, right
-//! REL_Y; the buttons send KEY_PLAYPAUSE and KEY_ENTER.
+//! drivers (see config.txt in the README). Left encoder reports REL_X and its
+//! button KEY_MENU; right encoder REL_Y and KEY_ENTER.
 use evdev::{Device, InputEventKind, Key, RelativeAxisType};
 use log::{info, warn};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Volume(i32),
     Station(i32),
-    PlayPause,
+    /// Left button went down / up. Short and long presses are told apart in
+    /// [`crate::app::App`], which has the clock.
+    ModeDown,
+    ModeUp,
+    /// Right button pressed.
     Select,
-    SelectLong,
 }
-
-const LONG_PRESS: Duration = Duration::from_millis(1500);
 
 fn wanted(d: &Device) -> bool {
     let rel = d.supported_relative_axes().is_some_and(|r| {
@@ -22,7 +23,7 @@ fn wanted(d: &Device) -> bool {
     });
     let key = d
         .supported_keys()
-        .is_some_and(|k| k.contains(Key::KEY_PLAYPAUSE) || k.contains(Key::KEY_ENTER));
+        .is_some_and(|k| k.contains(Key::KEY_MENU) || k.contains(Key::KEY_ENTER));
     // Skip keyboards/mice plugged in for debugging: they also have these codes
     // but many more keys. Our devices are tiny.
     let small = d.supported_keys().is_none_or(|k| k.iter().count() <= 2);
@@ -46,10 +47,13 @@ pub fn spawn(send: impl Fn(Input) -> bool + Clone + Send + 'static) -> usize {
 }
 
 fn read_loop(mut dev: Device, send: impl Fn(Input) -> bool) {
-    let mut pressed: Option<Instant> = None;
     loop {
         let events = match dev.fetch_events() {
             Ok(e) => e.collect::<Vec<_>>(),
+            Err(e) if e.raw_os_error() == Some(libc::ENODEV) => {
+                warn!("input: device gone");
+                return;
+            }
             Err(e) => {
                 warn!("input: {e}");
                 std::thread::sleep(Duration::from_secs(1));
@@ -57,28 +61,18 @@ fn read_loop(mut dev: Device, send: impl Fn(Input) -> bool) {
             }
         };
         for ev in events {
+            // key values: 1 down, 0 up, 2 autorepeat (ignored)
             let msg = match ev.kind() {
                 InputEventKind::RelAxis(RelativeAxisType::REL_X) => Some(Input::Volume(ev.value())),
                 InputEventKind::RelAxis(RelativeAxisType::REL_Y) => {
                     Some(Input::Station(ev.value()))
                 }
-                InputEventKind::Key(Key::KEY_PLAYPAUSE) if ev.value() == 1 => {
-                    Some(Input::PlayPause)
-                }
-                InputEventKind::Key(Key::KEY_ENTER) => match ev.value() {
-                    1 => {
-                        pressed = Some(Instant::now());
-                        None
-                    }
-                    0 => pressed.take().map(|t| {
-                        if t.elapsed() >= LONG_PRESS {
-                            Input::SelectLong
-                        } else {
-                            Input::Select
-                        }
-                    }),
+                InputEventKind::Key(Key::KEY_MENU) => match ev.value() {
+                    1 => Some(Input::ModeDown),
+                    0 => Some(Input::ModeUp),
                     _ => None,
                 },
+                InputEventKind::Key(Key::KEY_ENTER) if ev.value() == 1 => Some(Input::Select),
                 _ => None,
             };
             if let Some(m) = msg {

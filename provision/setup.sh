@@ -8,7 +8,7 @@ cd "$(dirname "$0")/files"
 echo "== packages"
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    mpd mpc alsa-utils iw
+    mpd mpc alsa-utils iw dnsmasq-base   # dnsmasq-base: DHCP for the setup hotspot
 
 echo "== trim services"
 touch /etc/cloud/cloud-init.disabled
@@ -32,7 +32,12 @@ install -m644 asound.conf /etc/asound.conf
 install -m644 mpd.conf /etc/mpd.conf
 install -D -m644 mpd-override.conf /etc/systemd/system/mpd.service.d/pi-radio.conf
 install -d -o mpd -g audio /var/lib/mpd/music /var/lib/mpd/playlists
-install -m644 -o mpd -g audio stations.m3u /var/lib/mpd/playlists/stations.m3u
+# The settings page edits the list as user radio (group audio). Keep an
+# existing list: it may hold stations added from the phone.
+chmod 2775 /var/lib/mpd/playlists
+[ -e /var/lib/mpd/playlists/stations.m3u ] ||
+    install -m664 -o mpd -g audio stations.m3u /var/lib/mpd/playlists/stations.m3u
+chmod g+w /var/lib/mpd/playlists/stations.m3u
 # Debian enables mpd.socket along with mpd.service ("Also="), and socket
 # activation would start mpd only on first connect. Mask it: mpd starts at boot.
 systemctl enable mpd.service
@@ -45,6 +50,8 @@ echo "== radio user + controller unit"
 id radio >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radio
 usermod -aG gpio,spi,input,audio radio
 install -m644 pi-radio.service /etc/systemd/system/
+# Wi-Fi page and setup network: let user radio drive NetworkManager.
+install -D -m644 pi-radio-network.rules /etc/polkit-1/rules.d/50-pi-radio.rules
 systemctl daemon-reload
 systemctl enable pi-radio.service   # starts once the binary is deployed
 

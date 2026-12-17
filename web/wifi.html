@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio settings: Wi-Fi</title>
+<style>
+:root{--bg:#111;--card:#1a1a1a;--card2:#222;--fg:#eee;--mut:#999;--acc:#ffb000;--ok:#3ecf8e;--bad:#f66;--line:#333}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:640px;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:12px 16px 40px}
+nav{display:flex;gap:8px;margin-bottom:8px}
+nav a{flex:1;text-align:center;padding:8px;border-radius:6px;background:var(--card2);color:var(--fg);text-decoration:none}
+nav a.on{background:var(--acc);color:#111}
+h1{font-size:20px;margin:14px 0 6px;color:var(--acc)}
+h2{font-size:15px;color:var(--mut);margin:20px 0 6px}
+.note{color:var(--mut);font-size:13.5px}
+.err{color:var(--bad)}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card2);color:var(--fg);border-radius:6px;padding:8px 12px}
+button.p{background:var(--acc);border-color:var(--acc);color:#111;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+input{width:100%;padding:9px 11px;margin:4px 0;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:15px}
+.row{display:flex;gap:8px}
+.row input{flex:1;min-width:0}
+.cur{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.cur b{color:var(--ok)}
+ul{list-style:none;padding:0;margin:6px 0}
+li{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}
+li .grow{flex:1;min-width:0}
+li small{display:block;color:var(--mut)}
+.done{margin:26px 0 4px;width:100%;padding:10px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ok);color:#06140d;padding:6px 14px;border-radius:8px;font-size:13.5px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.bad{background:var(--bad);color:#fff}
+.st{color:var(--bad)}
+label.n{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+label.n input{width:auto;margin:0}
+label.n small{color:var(--mut);margin-left:auto;white-space:nowrap}
+</style>
+</head>
+<body>
+<nav><a href="/s">Stations</a><a class="on" href="/w">Wi-Fi</a><a href="/l">Location</a><a href="/c">Colors</a></nav>
+
+<h1>Wi-Fi</h1>
+<p class="note" id="mode">Loading…</p>
+
+<form id="add">
+  <h2>Networks nearby <button type="button" id="rescan">refresh</button></h2>
+  <div id="nets"><p class="note">Looking for networks…</p></div>
+  <label class="n"><input type="radio" name="ssid" value=""> other (hidden): <input type="text" name="other" maxlength="32" style="flex:1"></label>
+  <h2>Password</h2>
+  <input type="password" name="pass" maxlength="63" autocomplete="off" placeholder="Empty for an open network">
+  <button class="p" id="go">Save</button>
+  <p class="note" id="msg"></p>
+</form>
+
+<h2>Saved</h2>
+<ul id="saved"><li class="note">Loading…</li></ul>
+<p class="note">The radio joins a saved network on its own when it is in range. It cannot forget the network it is on now.</p>
+
+<form method="post" action="/close"><button class="p done">Done: close settings</button></form>
+<p class="note">Or press the left knob on the radio.</p>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = t => String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(t, bad){ const el=$('toast'); el.textContent=t; el.className=bad?'bad':''; el.style.opacity=1; clearTimeout(toast.t); toast.t=setTimeout(()=>el.style.opacity=0,2500); }
+let ap = false;
+
+async function load(){
+  $('nets').innerHTML = '<p class="note">Looking for networks…</p>';
+  try{
+    const d = await (await fetch('/api/wifi')).json();
+    ap = d.ap;
+    $('mode').textContent = ap
+      ? 'The radio is on its own setup network because it found no saved one. Pick your network: the radio joins it and this page goes away.'
+      : 'Add a network for another place, or change a password. The radio stays on the current network.';
+    $('go').textContent = ap ? 'Connect' : 'Save';
+    $('nets').innerHTML = d.nets.length ? d.nets.map((n,i)=>`<label class="n"><input type="radio" name="ssid" value="${esc(n.ssid)}" ${i?'':'checked'}>
+      ${esc(n.ssid)}<small>${n.active?'connected · ':''}${n.saved?'saved · ':''}${n.secure?'🔒 ':''}${n.signal}%</small></label>`).join('')
+      : '<p class="note">No networks found.</p>';
+    $('saved').innerHTML = d.saved.length ? d.saved.map(s=>`<li><div class="grow">${esc(s.ssid||s.name)}<small>${s.active?'connected now':esc(s.name)}</small></div>
+      <button data-n="${esc(s.name)}" ${s.active?'disabled':''}>forget</button></li>`).join('')
+      : '<li class="note">None.</li>';
+  }catch(e){ $('nets').innerHTML = '<p class="err">Could not reach the radio.</p>'; }
+}
+$('rescan').onclick = load;
+$('add').onsubmit = async ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  const ssid = (f.ssid.value || f.other.value).trim();
+  if(!ssid){ toast('Pick a network', true); return; }
+  $('msg').textContent = ap ? 'Connecting…' : 'Saving…';
+  try{
+    const d = await (await fetch('/api/wifi/add', {method:'POST', body:new URLSearchParams({ssid, pass:f.pass.value})})).json();
+    if(d.switching){ $('msg').textContent = 'The radio is joining "'+ssid+'". Put this phone back on that network; if it fails, the setup network comes back.'; return; }
+    $('msg').textContent = d.ok ? 'Saved "'+ssid+'".' : 'Failed: '+(d.msg||'unknown error');
+    $('msg').className = d.ok ? 'note' : 'note err';
+    if(d.ok){ f.pass.value=''; load(); }
+  }catch(e){ $('msg').textContent = 'Failed: '+e.message; }
+};
+$('saved').onclick = async e => {
+  const b = e.target.closest('button'); if(!b) return;
+  if(!confirm(`Forget “${b.dataset.n}”?`)) return;
+  try{
+    const d = await (await fetch('/api/wifi/forget', {method:'POST', body:new URLSearchParams({name:b.dataset.n})})).json();
+    d.ok ? toast('Forgotten') : toast('Failed: '+(d.msg||''), true);
+    load();
+  }catch(e){ toast('Failed: '+e.message, true); }
+};
+load();
+</script>
+</body>
+</html>

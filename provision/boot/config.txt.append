@@ -5,8 +5,8 @@ boot_delay=0
 dtoverlay=disable-bt
 # MAX98357A I2S amp (BCLK 18, LRCLK 19, DIN 21)
 dtoverlay=max98357a
-# Encoders: uncomment once wired (left: REL_X + KEY_PLAYPAUSE, right: REL_Y + KEY_ENTER)
+# Encoders: uncomment once wired (left: REL_X + KEY_MENU, right: REL_Y + KEY_ENTER)
 #dtoverlay=rotary-encoder,pin_a=17,pin_b=27,relative_axis=1,linux_axis=0,steps-per-period=2
-#dtoverlay=gpio-key,gpio=22,active_low=1,gpio_pull=2,keycode=164,label="PLAYPAUSE"
+#dtoverlay=gpio-key,gpio=22,active_low=1,gpio_pull=2,keycode=139,label="MENU"
 #dtoverlay=rotary-encoder,pin_a=5,pin_b=6,relative_axis=1,linux_axis=1,steps-per-period=2
 #dtoverlay=gpio-key,gpio=26,active_low=1,gpio_pull=2,keycode=28,label="ENTER"

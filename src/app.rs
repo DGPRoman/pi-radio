@@ -1,12 +1,20 @@
 //! Controller logic: knobs in, player commands and a view out. No hardware
 //! and no clock of its own (time is passed in), so it is unit-tested.
+//!
+//! Knobs: left turns the volume, a short press switches radio <-> clock, a
+//! long press opens or closes the settings pages. Right turns through the
+//! stations; a press picks the highlighted one, or else plays/stops.
+use crate::clock::LocalTime;
 use crate::input::Input;
 use crate::player::{Player, Status};
+use crate::weather::Weather;
 use log::{info, warn};
 use std::time::{Duration, Instant};
 
 /// After the last turn of the station knob, start the highlighted station.
 pub const BROWSE_TIMEOUT: Duration = Duration::from_millis(2500);
+/// Holding the left button this long opens (or closes) the settings.
+pub const LONG_PRESS: Duration = Duration::from_millis(1500);
 /// Volume change per encoder detent, in percent.
 pub const VOLUME_STEP: i32 = 2;
 const RETRY_MIN: Duration = Duration::from_secs(1);
@@ -14,14 +22,37 @@ const RETRY_MAX: Duration = Duration::from_secs(30);
 /// Playing this long counts as recovered: the backoff starts over.
 const HEALTHY_AFTER: Duration = Duration::from_secs(10);
 
+/// The main screen the left button switches between. The radio plays on both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
-    NowPlaying,
-    Browse { cursor: usize, since: Instant },
+pub enum Screen {
+    Radio,
+    Clock,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Browse {
+    cursor: usize,
+    since: Instant,
+}
+
+/// Something the caller has to do outside the controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    OpenSettings,
+    CloseSettings,
+}
+
+/// Where to reach the settings pages, shown on the screen while they are open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SettingsInfo {
+    /// e.g. "http://192.168.1.20/"
+    pub url: String,
+    /// Set while the radio runs its own setup network: (name, password).
+    pub hotspot: Option<(String, String)>,
 }
 
 /// What the screen shows.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum View<'a> {
     NowPlaying {
         station: &'a str,
@@ -35,13 +66,27 @@ pub enum View<'a> {
         cursor: usize,
         current: Option<usize>,
     },
+    Clock {
+        now: LocalTime,
+        weather: Option<&'a Weather>,
+        station: &'a str,
+        playing: bool,
+        volume: Option<u8>,
+    },
+    Settings(&'a SettingsInfo),
 }
 
 pub struct App<P: Player> {
     player: P,
     status: Status,
     stations: Vec<String>,
-    mode: Mode,
+    screen: Screen,
+    browse: Option<Browse>,
+    /// Left button held since; `long_done` once its long press has fired.
+    mode_down: Option<Instant>,
+    long_done: bool,
+    settings: Option<SettingsInfo>,
+    weather: Option<Weather>,
     /// The listener pressed stop: do not restart playback on our own.
     user_stopped: bool,
     retry_at: Option<Instant>,
@@ -50,24 +95,41 @@ pub struct App<P: Player> {
 }
 
 impl<P: Player> App<P> {
-    pub fn new(mut player: P) -> Self {
-        let stations = player.stations().unwrap_or_else(|e| {
-            warn!("stations playlist: {e}");
-            Vec::new()
-        });
-        info!("{} stations", stations.len());
+    pub fn new(player: P) -> Self {
         let mut app = App {
             player,
             status: Status::default(),
-            stations,
-            mode: Mode::NowPlaying,
+            stations: Vec::new(),
+            screen: Screen::Radio,
+            browse: None,
+            mode_down: None,
+            long_done: false,
+            settings: None,
+            weather: None,
             user_stopped: false,
             retry_at: None,
             retry_wait: RETRY_MIN,
             playing_since: None,
         };
+        app.reload_stations();
         app.refresh();
         app
+    }
+
+    /// Re-read the station list (call when the stored playlist changed).
+    pub fn reload_stations(&mut self) {
+        match self.player.stations() {
+            Ok(s) => {
+                info!("{} stations", s.len());
+                self.stations = s;
+            }
+            Err(e) => warn!("stations playlist: {e}"),
+        }
+        if let Some(b) = &mut self.browse {
+            if b.cursor >= self.stations.len() {
+                self.browse = None;
+            }
+        }
     }
 
     /// Re-read the player state (call when the player reports a change).
@@ -84,13 +146,36 @@ impl<P: Player> App<P> {
         }
     }
 
+    pub fn settings_open(&self) -> bool {
+        self.settings.is_some()
+    }
+
+    /// The caller opened (`Some`) or closed (`None`) the settings pages.
+    pub fn set_settings(&mut self, info: Option<SettingsInfo>) {
+        self.settings = info;
+    }
+
+    pub fn set_weather(&mut self, w: Option<Weather>) {
+        self.weather = w;
+    }
+
     fn check(&self, what: &str, r: std::io::Result<()>) {
         if let Err(e) = r {
             warn!("{what}: {e}");
         }
     }
 
-    pub fn on_input(&mut self, input: Input, now: Instant) {
+    fn long_press(&mut self) -> Action {
+        self.long_done = true;
+        if self.settings.is_some() {
+            Action::CloseSettings
+        } else {
+            Action::OpenSettings
+        }
+    }
+
+    pub fn on_input(&mut self, input: Input, now: Instant) -> Option<Action> {
+        let mut action = None;
         match input {
             Input::Volume(d) => {
                 let v = (i32::from(self.status.volume.unwrap_or(0)) + d * VOLUME_STEP).clamp(0, 100)
@@ -101,43 +186,57 @@ impl<P: Player> App<P> {
             Input::Station(d) => {
                 let n = self.stations.len();
                 if n == 0 {
-                    return;
+                    return None;
                 }
-                let from = match self.mode {
-                    Mode::Browse { cursor, .. } => cursor,
-                    Mode::NowPlaying => self.status.pos.unwrap_or(0),
+                let from = match self.browse {
+                    Some(b) => b.cursor,
+                    None => self.status.pos.unwrap_or(0),
                 };
                 let cursor = (from as i64 + i64::from(d)).rem_euclid(n as i64) as usize;
-                self.mode = Mode::Browse { cursor, since: now };
+                self.browse = Some(Browse { cursor, since: now });
             }
-            Input::Select => match self.mode {
-                Mode::Browse { cursor, .. } => self.play(cursor),
-                Mode::NowPlaying if !self.stations.is_empty() => {
-                    self.mode = Mode::Browse {
-                        cursor: self.status.pos.unwrap_or(0),
-                        since: now,
+            Input::Select => match self.browse {
+                Some(b) => self.play(b.cursor),
+                None => self.play_pause(),
+            },
+            Input::ModeDown => {
+                self.mode_down = Some(now);
+                self.long_done = false;
+            }
+            Input::ModeUp => {
+                let t = self.mode_down.take()?;
+                if self.long_done {
+                    // fired already from tick()
+                } else if now.duration_since(t) >= LONG_PRESS {
+                    action = Some(self.long_press());
+                } else if self.settings.is_some() {
+                    action = Some(Action::CloseSettings);
+                } else if self.browse.take().is_none() {
+                    self.screen = match self.screen {
+                        Screen::Radio => Screen::Clock,
+                        Screen::Clock => Screen::Radio,
                     };
                 }
-                Mode::NowPlaying => {}
-            },
-            Input::PlayPause => {
-                if self.status.playing {
-                    self.user_stopped = true;
-                    let r = self.player.stop();
-                    self.check("stop", r);
-                } else {
-                    self.user_stopped = false;
-                    let r = self.player.play(None);
-                    self.check("play", r);
-                }
             }
-            Input::SelectLong => {}
         }
         self.refresh();
+        action
+    }
+
+    fn play_pause(&mut self) {
+        if self.status.playing {
+            self.user_stopped = true;
+            let r = self.player.stop();
+            self.check("stop", r);
+        } else {
+            self.user_stopped = false;
+            let r = self.player.play(None);
+            self.check("play", r);
+        }
     }
 
     fn play(&mut self, pos: usize) {
-        self.mode = Mode::NowPlaying;
+        self.browse = None;
         self.user_stopped = false;
         if Some(pos) != self.status.pos || !self.status.playing {
             let r = self.player.play(Some(pos));
@@ -145,13 +244,19 @@ impl<P: Player> App<P> {
         }
     }
 
-    /// Periodic work: finish browsing, and restart a failed stream with
-    /// backoff. Only a stop with a player error counts as failed: a stop from
-    /// the knob, the bot or `mpc` is left alone.
-    pub fn tick(&mut self, now: Instant) {
-        if let Mode::Browse { cursor, since } = self.mode {
-            if now.duration_since(since) >= BROWSE_TIMEOUT {
-                self.play(cursor);
+    /// Periodic work: long press, finish browsing, and restart a failed
+    /// stream with backoff. Only a stop with a player error counts as failed:
+    /// a stop from the knob, the bot or `mpc` is left alone.
+    pub fn tick(&mut self, now: Instant) -> Option<Action> {
+        let mut action = None;
+        if let Some(t) = self.mode_down {
+            if !self.long_done && now.duration_since(t) >= LONG_PRESS {
+                action = Some(self.long_press());
+            }
+        }
+        if let Some(b) = self.browse {
+            if now.duration_since(b.since) >= BROWSE_TIMEOUT {
+                self.play(b.cursor);
                 self.refresh();
             }
         }
@@ -168,7 +273,7 @@ impl<P: Player> App<P> {
         let failed = !self.status.playing && self.status.error.is_some();
         if !failed || self.user_stopped || self.stations.is_empty() {
             self.retry_at = None;
-            return;
+            return action;
         }
         match self.retry_at {
             None => self.retry_at = Some(now + self.retry_wait),
@@ -186,24 +291,41 @@ impl<P: Player> App<P> {
             }
             Some(_) => {}
         }
+        action
     }
 
-    pub fn view(&self) -> View<'_> {
-        match self.mode {
-            Mode::Browse { cursor, .. } => View::Browse {
+    fn station_name(&self) -> &str {
+        let s = &self.status;
+        s.pos
+            .and_then(|p| self.stations.get(p))
+            .map(String::as_str)
+            .filter(|n| !n.contains("://"))
+            .or((!s.name.is_empty()).then_some(s.name.as_str()))
+            .unwrap_or("pi-radio")
+    }
+
+    /// What to draw; `now` is the local wall-clock time for the clock screen.
+    pub fn view(&self, now: &LocalTime) -> View<'_> {
+        if let Some(b) = self.browse {
+            return View::Browse {
                 stations: &self.stations,
-                cursor,
+                cursor: b.cursor,
                 current: self.status.pos,
+            };
+        }
+        if let Some(info) = &self.settings {
+            return View::Settings(info);
+        }
+        let s = &self.status;
+        match self.screen {
+            Screen::Clock => View::Clock {
+                now: *now,
+                weather: self.weather.as_ref(),
+                station: self.station_name(),
+                playing: s.playing,
+                volume: s.volume,
             },
-            Mode::NowPlaying => {
-                let s = &self.status;
-                let station = s
-                    .pos
-                    .and_then(|p| self.stations.get(p))
-                    .map(String::as_str)
-                    .filter(|n| !n.contains("://"))
-                    .or((!s.name.is_empty()).then_some(s.name.as_str()))
-                    .unwrap_or("pi-radio");
+            Screen::Radio => {
                 let note = if s.playing {
                     None
                 } else if s.error.is_some() && !self.user_stopped {
@@ -212,7 +334,7 @@ impl<P: Player> App<P> {
                     Some("stopped")
                 };
                 View::NowPlaying {
-                    station,
+                    station: self.station_name(),
                     title: &s.title,
                     playing: s.playing,
                     volume: s.volume,
@@ -227,6 +349,15 @@ impl<P: Player> App<P> {
 mod tests {
     use super::*;
     use std::io;
+
+    const T0: LocalTime = LocalTime {
+        hour: 9,
+        min: 41,
+        sec: 0,
+        wday: 2,
+        mday: 1,
+        mon: 11,
+    };
 
     #[derive(Default)]
     struct Fake {
@@ -292,12 +423,12 @@ mod tests {
         let mut a = app(true);
         let t = Instant::now();
         a.on_input(Input::Station(-1), t);
-        assert!(matches!(a.view(), View::Browse { cursor: 2, .. }));
+        assert!(matches!(a.view(&T0), View::Browse { cursor: 2, .. }));
         a.tick(t + BROWSE_TIMEOUT / 2);
         assert!(a.player.log.is_empty());
         a.tick(t + BROWSE_TIMEOUT);
         assert_eq!(a.player.log, ["play Some(2)"]);
-        assert!(matches!(a.view(), View::NowPlaying { station: "C", .. }));
+        assert!(matches!(a.view(&T0), View::NowPlaying { station: "C", .. }));
     }
 
     #[test]
@@ -323,13 +454,13 @@ mod tests {
     fn user_stop_is_respected() {
         let mut a = app(true);
         let t = Instant::now();
-        a.on_input(Input::PlayPause, t);
+        a.on_input(Input::Select, t);
         for s in 1..100 {
             a.tick(t + Duration::from_secs(s));
         }
         assert_eq!(a.player.log, ["stop"]);
         assert!(matches!(
-            a.view(),
+            a.view(&T0),
             View::NowPlaying {
                 note: Some("stopped"),
                 ..
@@ -406,9 +537,77 @@ mod tests {
     fn playing_from_elsewhere_clears_user_stop() {
         let mut a = app(true);
         let t = Instant::now();
-        a.on_input(Input::PlayPause, t);
+        a.on_input(Input::Select, t);
         a.player.playing = true; // e.g. the bot
         a.refresh();
         assert!(!a.user_stopped);
+    }
+
+    #[test]
+    fn short_press_switches_screen_and_keeps_playing() {
+        let mut a = app(true);
+        let t = Instant::now();
+        a.on_input(Input::ModeDown, t);
+        assert_eq!(
+            a.on_input(Input::ModeUp, t + Duration::from_millis(200)),
+            None
+        );
+        assert!(matches!(a.view(&T0), View::Clock { playing: true, .. }));
+        a.on_input(Input::ModeDown, t);
+        a.on_input(Input::ModeUp, t);
+        assert!(matches!(a.view(&T0), View::NowPlaying { .. }));
+        assert!(a.player.log.is_empty(), "the stream is not touched");
+    }
+
+    #[test]
+    fn long_press_fires_while_held_then_closes() {
+        let mut a = app(true);
+        let t = Instant::now();
+        a.on_input(Input::ModeDown, t);
+        assert_eq!(a.tick(t + LONG_PRESS / 2), None);
+        assert_eq!(a.tick(t + LONG_PRESS), Some(Action::OpenSettings));
+        assert_eq!(a.tick(t + LONG_PRESS * 2), None, "fires once");
+        assert_eq!(a.on_input(Input::ModeUp, t + LONG_PRESS * 2), None);
+        assert_eq!(a.screen, Screen::Radio, "release does not switch screens");
+        a.set_settings(Some(SettingsInfo::default()));
+        assert!(matches!(a.view(&T0), View::Settings(_)));
+        // a short press closes, like a long one
+        a.on_input(Input::ModeDown, t);
+        assert_eq!(
+            a.on_input(Input::ModeUp, t + Duration::from_millis(100)),
+            Some(Action::CloseSettings)
+        );
+    }
+
+    #[test]
+    fn long_press_released_between_ticks_still_counts() {
+        let mut a = app(true);
+        let t = Instant::now();
+        a.on_input(Input::ModeDown, t);
+        assert_eq!(
+            a.on_input(Input::ModeUp, t + LONG_PRESS),
+            Some(Action::OpenSettings)
+        );
+    }
+
+    #[test]
+    fn select_plays_and_stops_outside_browsing() {
+        let mut a = app(true);
+        let t = Instant::now();
+        a.on_input(Input::Select, t);
+        a.on_input(Input::Select, t);
+        assert_eq!(a.player.log, ["stop", "play None"]);
+    }
+
+    #[test]
+    fn browsing_from_the_clock_returns_to_it() {
+        let mut a = app(true);
+        let t = Instant::now();
+        a.on_input(Input::ModeDown, t);
+        a.on_input(Input::ModeUp, t);
+        a.on_input(Input::Station(1), t);
+        assert!(matches!(a.view(&T0), View::Browse { .. }));
+        a.on_input(Input::Select, t);
+        assert!(matches!(a.view(&T0), View::Clock { station: "B", .. }));
     }
 }
