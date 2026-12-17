@@ -79,7 +79,8 @@ It copies `provision/` to the Pi and runs `setup.sh` there. Safe to re-run.
 It takes ~10 minutes the first time (mpd pulls ~180 packages):
 
 - installs `mpd`, `mpc`, `alsa-utils`, `iw`;
-- disables cloud-init (its job is done), Bluetooth, ModemManager, swap, apt timers;
+- disables cloud-init (its job is done), Bluetooth, ModemManager, the swap
+  file and apt timers (Trixie keeps its zram swap, which does not wear the SD);
 - keeps the journal in RAM;
 - turns Wi-Fi power save off (NetworkManager and the `wifi-powersave-off` unit);
 - `/etc/asound.conf`: ALSA `default` goes through dmix at 48 kHz to the MAX98357A;
