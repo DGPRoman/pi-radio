@@ -200,5 +200,7 @@ cat /var/lib/pi-radio/settings.json
 
 Easiest: the settings page above. By hand: edit
 `/var/lib/mpd/playlists/stations.m3u` on the Pi (`#EXTINF:-1,Name`, then the
-URL), then `mpc clear && mpc load stations`. `provision/files/stations.m3u` is
+URL), then `mpc clear && mpc load stations`. A station that sends titles
+in Windows-1251 shows them as `?`: append `#charset=cp1251` to its URL
+(mpd converts them then). `provision/files/stations.m3u` is
 only the first list: provisioning does not overwrite an existing one.

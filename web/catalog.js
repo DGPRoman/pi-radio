@@ -15,7 +15,7 @@ const CATALOG = [
 {s:'ua',n:'Радіо Промінь',c:'UA',g:['pop'],t:'music, pop, indie',br:192,u:'http://radio.ukr.radio:8000/ur2-mp3',d:'The public broadcaster\'s music channel: lots of new Ukrainian music.'},
 {s:'ua',n:'Радіо Культура',c:'UA',g:['classical','news'],t:'culture, classical',br:192,u:'http://radio.ukr.radio:8000/ur3-mp3',d:'Culture, literature, classical music and jazz.'},
 {s:'ua',n:'Радіо Україна Міжнародне',c:'UA',g:['news'],t:'international broadcasting',br:192,u:'http://radio.ukr.radio:8000/ur4-mp3',d:'The public broadcaster\'s international service, with programs in several languages.'},
-{s:'ua',n:'Радіо з Криївки',c:'UA',g:['pop'],t:'Ukrainian music',br:160,u:'http://stream.mjoy.ua:8000/radio-z-kryjivky',d:'Only Ukrainian music: patriotic, insurgent, modern.'},
+{s:'ua',n:'Радіо з Криївки',c:'UA',g:['pop'],t:'Ukrainian music',br:160,u:'http://stream.mjoy.ua:8000/radio-z-kryjivky#charset=cp1251',d:'Only Ukrainian music: patriotic, insurgent, modern.'},
 {s:'ua',n:'Urban Space Radio',c:'UA',g:['indie','electronic'],t:'indie, electronic',br:128,u:'http://stream.urbanspaceradio.com:8000/urban-space-radio',d:'Independent Kyiv radio: indie, electronic, original shows.'},
 {s:'ua',n:'Kiss FM',c:'UA',g:['pop','electronic'],t:'dance, club',br:128,u:'http://online.kissfm.ua/KissFM',d:'Dance and club music, dance hits.'},
 {s:'ua',n:'Kiss FM Українською',c:'UA',g:['pop','electronic'],t:'Ukrainian dance',br:128,u:'http://online.kissfm.ua/KissFM_Ukr',d:'Ukrainian dance music.'},

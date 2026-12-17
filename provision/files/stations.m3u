@@ -4,7 +4,7 @@ http://online.radioroks.ua/RadioROKS
 #EXTINF:-1,Hromadske
 http://5.9.8.20:8000/stream
 #EXTINF:-1,Radio z Kryjivky
-http://stream.mjoy.ua:8000/radio-z-kryjivky
+http://stream.mjoy.ua:8000/radio-z-kryjivky#charset=cp1251
 #EXTINF:-1,Urban Space
 http://stream.urbanspaceradio.com:8000/urban-space-radio
 #EXTINF:-1,1Live
