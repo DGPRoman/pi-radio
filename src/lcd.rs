@@ -1,4 +1,5 @@
-//! ST7735S 1.8" 128x160 over SPI0 (CE0), DC=GPIO24, RST=GPIO25, backlight GPIO13.
+//! ST7735S 1.8" 128x160 over SPI0 (CE0), DC=GPIO24, RST=GPIO25. GPIO13 is driven high for an
+//! optional backlight switch (transistor); the documented wiring puts LED on 3.3 V instead.
 //! Red "1.8 TFT SPI V1.1" boards differ in RGB/BGR, inversion and panel
 //! offset, so those are env vars (set in the systemd unit if needed).
 use crate::ui::{Fb, H, W};

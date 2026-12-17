@@ -14,7 +14,9 @@ rotary encoders. A Telegram bot lives in a separate repo,
 
 Raspberry Pi Zero 2 W, MAX98357A I2S amplifier (no analog audio path, so no
 ground-loop hum), 1.8" 128x160 ST7735S SPI display, two HW-040 encoders, one
-5 V 3 A supply. Pinout and wiring: [docs/SETUP.md](docs/SETUP.md#7-wiring).
+5 V 3 A supply. Pin table and power notes: [docs/SETUP.md](docs/SETUP.md#7-wiring).
+
+![Wiring diagram](docs/wiring.svg)
 
 ## Setup
 

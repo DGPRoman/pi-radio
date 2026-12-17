@@ -110,10 +110,12 @@ See that repo's README: create the bot with @BotFather, put the token in
 
 ## 7. Wiring
 
+![Wiring diagram](wiring.svg)
+
 | Part | Pi pin (BCM) |
 |---|---|
 | MAX98357A | BCLK 18, LRC 19, DIN 21, VIN 5 V, GND |
-| ST7735S display | SCK 11, SDA 10, CS 8, A0 24, RESET 25, LED 13, VCC 5 V (or 3.3 V with jumper J1 closed), GND |
+| ST7735S display | SCK 11, SDA 10, CS 8, A0 24, RESET 25, LED 3.3 V, VCC 5 V (or 3.3 V with jumper J1 closed), GND |
 | Left encoder (volume) | CLK 17, DT 27, SW 22, + **3.3 V**, GND |
 | Right encoder (stations) | CLK 5, DT 6, SW 26, + **3.3 V**, GND |
 
