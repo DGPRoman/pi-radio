@@ -3,7 +3,7 @@
 Internet radio on a Raspberry Pi Zero 2 W. [mpd](https://www.musicpd.org/)
 plays the streams; this Rust controller drives a 1.8" ST7735S display and two
 rotary encoders. A Telegram bot lives in a separate repo,
-[pi-radio-bot](https://github.com/DGPRoman/pi-radio-bot).
+[pi-bot](https://github.com/DGPRoman/pi-bot).
 
 - Left knob: volume. Press: play/stop.
 - Right knob: browse stations. The highlighted one starts after 2.5 s, or on press.

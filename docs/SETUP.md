@@ -103,10 +103,10 @@ Cross-builds in Docker, installs `/usr/local/bin/pi-radio`, restarts the
 service. Logs: `journalctl -u pi-radio -f`. Without display or encoders it
 runs headless and logs `0 input devices`.
 
-## 6. Telegram bot (separate repo, `pi-radio-bot`)
+## 6. Telegram bot (separate repo, `pi-bot`)
 
 See that repo's README: create the bot with @BotFather, put the token in
-`/etc/pi-radio-bot.env` on the Pi, then run its `scripts/deploy.sh`.
+`/etc/pi-bot.env` on the Pi, then run its `scripts/deploy.sh`.
 
 ## 7. Wiring
 

@@ -5,7 +5,7 @@
 mod app;
 mod input;
 mod lcd;
-#[allow(dead_code)] // shared with pi-radio-bot; not every helper is used here
+#[allow(dead_code)] // shared with pi-bot; not every helper is used here
 mod mpd;
 mod player;
 mod ui;

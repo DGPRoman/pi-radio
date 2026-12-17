@@ -1,5 +1,5 @@
 //! Minimal blocking client for the mpd text protocol
-//! Shared with pi-radio-bot, which carries a copy: keep the two in sync.
+//! Shared with pi-bot, which carries a copy: keep the two in sync.
 //! (<https://mpd.readthedocs.io/en/latest/protocol.html>).
 use crate::player::{Player, Status};
 use log::{debug, warn};
@@ -25,15 +25,27 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// Connect to the local mpd: its Unix socket, else 127.0.0.1:6600.
     pub fn open() -> io::Result<Self> {
-        let s: Box<dyn Stream> = match UnixStream::connect(SOCKET) {
-            Ok(s) => Box::new(s),
-            Err(e) => {
+        Self::open_at(None)
+    }
+
+    /// Connect to `addr` (a socket path starting with `/`, or `host:port`),
+    /// or to the local mpd when `None`.
+    pub fn open_at(addr: Option<&str>) -> io::Result<Self> {
+        let unix = |p: &str| UnixStream::connect(p).map(|s| Box::new(s) as Box<dyn Stream>);
+        let tcp = |a: &str| -> io::Result<Box<dyn Stream>> {
+            let t = TcpStream::connect(a)?;
+            t.set_nodelay(true)?;
+            Ok(Box::new(t))
+        };
+        let s = match addr {
+            Some(a) if a.starts_with('/') => unix(a)?,
+            Some(a) => tcp(a)?,
+            None => unix(SOCKET).or_else(|e| {
                 debug!("{SOCKET}: {e}, trying {TCP}");
-                let t = TcpStream::connect(TCP)?;
-                t.set_nodelay(true)?;
-                Box::new(t)
-            }
+                tcp(TCP)
+            })?,
         };
         let mut c = Connection {
             rd: BufReader::new(s),
@@ -149,7 +161,12 @@ impl MpdPlayer {
 
     /// Connect once; fail if mpd is not reachable.
     pub fn try_connect() -> io::Result<Self> {
-        Connection::open().map(|conn| MpdPlayer { conn })
+        Self::try_connect_at(None)
+    }
+
+    /// Connect once to `addr` (see [`Connection::open_at`]).
+    pub fn try_connect_at(addr: Option<&str>) -> io::Result<Self> {
+        Connection::open_at(addr).map(|conn| MpdPlayer { conn })
     }
 
     /// Run `f`; on an I/O error (not a protocol ACK) reconnect and retry once.
